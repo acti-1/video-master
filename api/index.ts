@@ -1,51 +1,60 @@
-import { Server} from "socket.io";
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
 import "dotenv/config";
+
+const app = express();
 
 const origins = (process.env.ORIGIN ?? "")
   .split(",")
-  .map(s => s.trim())
-  .filter(Boolean);
+  .map(o => o.trim());
 
-const io = new Server({
+const httpServer = createServer(app);
+
+const io = new Server(httpServer, {
   cors: {
-    origin: origins
+    origin: origins,
+    methods: ["GET", "POST"],
+    credentials: true
   }
 });
 
-const port = Number(process.env.PORT);
+const port = Number(process.env.PORT) || 10000;
 
-io.listen(port);
-console.log(`Server is running on port ${port}`);
+httpServer.listen(port, () => {
+  console.log(`Server is running on port ${port}`);
+});
 
-let peers: any = {};
+const peers: Record<string, any> = {};
 
 io.on("connection", (socket) => {
-  if (!peers[socket.id]) {
-    peers[socket.id] = {};
-    socket.emit("introduction", Object.keys(peers));
-    io.emit("newUserConnected", socket.id);
-    console.log(
-      "Peer joined with ID",
-      socket.id,
-      ". There are " + io.engine.clientsCount + " peer(s) connected."
-    );
-  }
+  peers[socket.id] = {};
+
+  socket.emit("introduction", Object.keys(peers));
+  socket.broadcast.emit("newUserConnected", socket.id);
+
+  console.log(
+    "Peer joined with ID",
+    socket.id,
+    "- Total:",
+    io.engine.clientsCount
+  );
 
   socket.on("signal", (to, from, data) => {
-    if (to in peers) {
+    if (peers[to]) {
       io.to(to).emit("signal", to, from, data);
-    } else {
-      console.log("Peer not found!");
     }
   });
 
   socket.on("disconnect", () => {
     delete peers[socket.id];
-    io.sockets.emit("userDisconnected", socket.id);
+    io.emit("userDisconnected", socket.id);
+
     console.log(
-      "Peer disconnected with ID",
+      "Peer disconnected",
       socket.id,
-      ". There are " + io.engine.clientsCount + " peer(s) connected."
+      "- Total:",
+      io.engine.clientsCount
     );
   });
 });
